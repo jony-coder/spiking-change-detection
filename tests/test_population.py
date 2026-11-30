@@ -124,3 +124,30 @@ def test_bad_parameters():
         SpikingPopulationDetector(decay=1.0)
     with pytest.raises(ValueError):
         SpikingPopulationDetector(gain=0)
+
+
+def test_spike_trains_and_dashboard_figures():
+    import matplotlib.pyplot as plt
+
+    from spikecd import plots
+
+    case = make_synthetic_case(change_type="variance", seed=100)
+    det = SpikingPopulationDetector()
+    exp = explain_change(case.X, detector=det, n_random=5, budget=3, method="occlusion")
+    Z, tau = exp.Z, exp.tau
+    spikes = det.spike_trains(Z, tau - 50, tau + 50)
+    assert spikes.shape == (100, 4, Z.shape[1]) and set(np.unique(spikes)) <= {0.0, 1.0}
+    change = plots.neuron_changes(det, Z, tau)
+    assert change.shape == (4, Z.shape[1])
+    # the most-changed neuron belongs to a truly changed channel on this clear example
+    assert int(np.argmax(np.abs(change).max(axis=0))) in set(case.affected.tolist())
+    delta = pgd_evasion(det, Z, tau, 0.1, steps=2)
+    figs = [
+        plots.plot_spike_raster(det, Z, tau, int(case.affected[0]), "ch", case.tau),
+        plots.plot_rate_change(det, Z, tau, exp.channel_names, case.affected),
+        plots.plot_energy({"spiking population": 19.8, "CNN": plots.cnn_energy_nj(Z.shape[1], 50)}),
+        plots.plot_attack(det, Z, delta, tau, int(case.affected[0]), "ch", case.tau),
+    ]
+    assert plots.cnn_energy_nj(20, 50) == pytest.approx(6194.7, rel=1e-3)
+    for f in figs:
+        plt.close(f)

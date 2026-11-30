@@ -162,6 +162,24 @@ class SpikingPopulationDetector(WindowStatDetector):
         rates, _ = self._simulate(W, keep=False)
         return rates
 
+    def spike_trains(self, Z: np.ndarray, start: int = 0, stop: int | None = None) -> np.ndarray:
+        """Spikes of every neuron when the population runs continuously over ``Z[start:stop]``.
+
+        For visualisation: shape (time, 4, D), 0/1.  (Detection uses rates per window,
+        with the membranes reset at the start of each window.)
+        """
+        Z = _as_2d(Z)[start:stop]
+        u, _ = self._inputs(Z[None])
+        cur = self.gain * u[0]
+        v = np.zeros(cur.shape[1:])
+        out = np.zeros_like(cur)
+        for t in range(len(cur)):
+            v = self.decay * v + cur[t]
+            s, _ = self._spike(v)
+            out[t] = s
+            v = v - self.threshold * s
+        return out
+
     def operation_counts(self, Z: np.ndarray | None = None) -> dict:
         """Average operations to embed one window of ``Z``.
 

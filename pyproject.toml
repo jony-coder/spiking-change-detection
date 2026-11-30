@@ -25,6 +25,7 @@ dependencies = [
 
 [project.optional-dependencies]
 torch = ["torch>=2.1"]
+app = ["streamlit>=1.30"]
 dev = ["pytest>=7", "pytest-cov", "ruff>=0.4", "tabulate"]
 
 [project.urls]

@@ -39,6 +39,19 @@ print(exp.summary()["top_channels"], case.affected)
 print(det.operation_counts(exp.Z))                             # MACs, ACs, energy, firing rate
 ```
 
+## Dashboard
+
+```bash
+python -m pip install -e ".[app]"
+streamlit run app/streamlit_app.py
+```
+
+Pick a recording and a change type, then step through five tabs: **Detection** (change profile, detected
+vs true boundary), **Spikes** (a channel's signal with the spike trains of its four neurons, and a heat
+map of which neurons changed their firing rate), **Explanation** (channel ranking and its faithfulness
+test), **Energy** (estimated energy per window against window statistics and a CNN) and **Attack** (run
+PGD, SPSA or random noise and see whether the change stays detected).
+
 ## The detector
 
 **`SpikingPopulationDetector`** gives every channel its own population of four leaky integrate-and-fire
@@ -64,9 +77,9 @@ Because each feature belongs to one channel and one neuron type, the explanation
 
 | Encoder | Found changes | Evaluated on |
 |---|---|---|
-| Two-layer LIF network, trained per recording (InfoNCE, surrogate gradients) | 20% | 20 recordings |
-| xcd's CNN, trained the same way | 15% | 20 recordings |
-| Random spiking reservoir, fixed weights, all channels mixed | 43% | 100 held-out recordings |
+| Two-layer LIF network, trained per recording (InfoNCE, surrogate gradients) | 16% | 100 held-out recordings |
+| xcd's CNN, trained the same way | 10% | 100 held-out recordings |
+| Random spiking reservoir, fixed weights, all channels mixed | 43% | 100 unseen recordings (seeds 5-29) |
 | **Per-channel spiking population (this detector)** | **72%** | 100 held-out recordings |
 | xcd window statistics (hand-designed reference) | 77% | same 100 recordings |
 
@@ -161,6 +174,9 @@ src/spikecd/
   spiking.py      SpikingDetector: two-layer LIF network trained with InfoNCE (PyTorch; comparison)
   efficiency.py   energy model; operation counts for every detector
   robustness.py   PGD, SPSA and random evasion attacks; detection and explanation stability
+  plots.py        figures for the dashboard (spike raster, rate-change heat map, energy, attack)
+app/
+  streamlit_app.py  interactive dashboard
 benchmarks/
   run_benchmark.py  all detectors: accuracy, explanations, efficiency, robustness
 tests/            gradient checks, firing rates, operation counts, attack budgets, xcd integration
@@ -171,6 +187,8 @@ tests/            gradient checks, firing rates, operation counts, attack budget
 - Synthetic data only so far (ground truth known); real benchmarks (SKAB, TSSB) are next.
 - Energy is an estimate from operation counts, not a measurement on neuromorphic hardware.
 - Drift (slow ramps) is the hardest change type for both the spiking and the hand-designed detector.
+- A targeted perturbation of 0.25 standard deviations hides most changes from every detector tested;
+  defences (e.g. randomised thresholds, certified bounds) are not explored yet.
 - Evasion attacks only; poisoning is not covered.
 
 ## License
