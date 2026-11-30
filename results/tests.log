@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.13.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/jahidhasanjony/Projects/spiking-change-detection
+configfile: pyproject.toml
+testpaths: tests
+plugins: cov-7.1.0, anyio-4.16.0
+collected 24 items
+
+tests/test_robustness.py ..........                                      [ 41%]
+tests/test_spiking_detector.py ..............                            [100%]
+
+============================== 24 passed in 2.63s ==============================

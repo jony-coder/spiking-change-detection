@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spiking-change-detection"
+version = "0.1.0"
+description = "Spiking neural network change detection: accuracy, energy efficiency and adversarial robustness, explained with xcd"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Jahid Hasan Jony" }]
+requires-python = ">=3.10"
+keywords = ["spiking neural networks", "SNN", "neuromorphic", "leaky integrate-and-fire",
+            "surrogate gradient", "adversarial robustness", "efficient AI", "explainable AI",
+            "change point detection", "time series"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "explainable-change-detection @ git+https://github.com/jony-coder/explainable-change-detection",
+    "numpy>=1.24",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+torch = ["torch>=2.1"]
+dev = ["pytest>=7", "pytest-cov", "ruff>=0.4", "tabulate"]
+
+[project.urls]
+Repository = "https://github.com/jony-coder/spiking-change-detection"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["spikecd"]
+known-third-party = ["xcd"]
