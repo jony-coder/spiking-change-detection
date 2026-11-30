@@ -5,20 +5,25 @@ For every synthetic recording (ground truth known) and every detector:
 1. **Detection and explanation** - boundary hit rate, IG and Occlusion
    faithfulness (deletion advantage over random orderings), precision@k
    against the truly affected channels, IG completeness gap.
-2. **Efficiency** (learned encoders) - parameters, MACs and ACs per window,
-   estimated energy per window (45 nm, Horowitz 2014; see ``xcd.efficiency``),
-   firing rates, and measured CPU latency per window.
+2. **Efficiency** - parameters, MACs and ACs per window, estimated energy per
+   window (45 nm, Horowitz 2014; see ``spikecd.efficiency``), firing rates,
+   and measured CPU latency per window.
 3. **Robustness** - on recordings where the clean change is detected, three
    perturbations with the same L-infinity budget ``eps`` (in channel standard
    deviations) try to hide the change: random signs (control), white-box PGD
-   (surrogate gradients for the SNN) and gradient-free SPSA.  Reported: share
+   (surrogate gradients for the spiking detectors) and gradient-free SPSA.  Reported: share
    of changes still detected, score drop, and how much the top-k explanation
    moves (IG and Occlusion).
 
-Detectors (--variants): window_stat, contrastive (CNN), spiking (LIF SNN).
+Detectors (--variants):
+  window_stat  xcd's hand-designed window statistics (reference)
+  population   training-free spiking population per channel (spikecd)
+  contrastive  xcd's CNN encoder, trained per recording (needs PyTorch)
+  spiking      two-layer LIF network, trained per recording (needs PyTorch)
 
-Usage:  python benchmarks/run_benchmark.py --cases 5 --out results
+Usage:  python benchmarks/run_benchmark.py --cases 25 --out results
         python benchmarks/run_benchmark.py --cases 1 --epochs 3 --eps 0.25 --attack-steps 3   # smoke test
+        python benchmarks/run_benchmark.py --variants window_stat,population             # no PyTorch
 """
 
 from __future__ import annotations
@@ -35,13 +40,16 @@ from xcd import CHANGE_TYPES, attribute, make_baseline, make_detector, make_synt
 from xcd.faithfulness import evaluate_ranking, precision_at_k
 
 from spikecd.efficiency import operation_counts
+from spikecd.population import SpikingPopulationDetector
 from spikecd.robustness import ATTACKS, attack_outcome, run_attack, topk_overlap
 
 VARIANTS = {
     "window_stat": ("window-stat", "window_stat", dict(aggregation="lse")),
-    "contrastive": ("contrastive CNN", "contrastive", dict()),
-    "spiking": ("spiking LIF", "spiking", dict()),
+    "population": ("spiking population", "population", dict()),
+    "contrastive": ("contrastive CNN (trained)", "contrastive", dict()),
+    "spiking": ("spiking LIF (trained)", "spiking", dict()),
 }
+TRAINED = ("contrastive", "spiking")
 EXPLAINERS = ("ig", "occlusion")
 
 
@@ -70,6 +78,8 @@ def _make(kind: str, window: int, seed: int, kwargs: dict):
         from spikecd.spiking import SpikingDetector
 
         return SpikingDetector(window=window, seed=seed, **kwargs)
+    if kind == "population":
+        return SpikingPopulationDetector(window=window, seed=seed, **kwargs)
     return make_detector(kind, window=window, seed=seed, **kwargs)
 
 
@@ -80,13 +90,14 @@ def _explain(det, Z, tau, method, ig_steps):
 def run(args, variants) -> tuple[pd.DataFrame, pd.DataFrame]:
     main_rows, atk_rows = [], []
     total = len(CHANGE_TYPES) * args.cases
-    for i, (change_type, seed) in enumerate(itertools.product(CHANGE_TYPES, range(args.cases)), start=1):
+    seeds = range(args.seed_offset, args.seed_offset + args.cases)
+    for i, (change_type, seed) in enumerate(itertools.product(CHANGE_TYPES, seeds), start=1):
         case = make_synthetic_case(change_type=change_type, seed=seed)
         k = len(case.affected)
         for key in variants:
             print(f"\r  recording {i}/{total}  {key:<12}", end="", file=sys.stderr, flush=True)
             vname, kind, vkw = VARIANTS[key]
-            if kind != "window_stat":
+            if kind in TRAINED:
                 vkw = {**vkw, "epochs": args.epochs}
             t0 = time.perf_counter()
             det = _make(kind, args.window, seed, vkw).fit(case.X)
@@ -156,26 +167,27 @@ def summarise(main: pd.DataFrame, atk: pd.DataFrame, args, k_chance: float) -> s
     out.append("\n\nBy change type:\n")
     out.append(_fmt(by_type, 2))
 
-    learned = main.dropna(subset=["mac"]) if "mac" in main else main.iloc[0:0]
+    learned = main.dropna(subset=["mac"]) if "mac" in main else main.iloc[0:0]  # detectors with op counts
     if len(learned):
         cols = dict(params=("params", "mean"), mac_per_window=("mac", "mean"), ac_per_window=("ac", "mean"),
                     energy_nj_per_window=("energy_nj", "mean"), latency_us_per_window=("latency_us", "median"))
-        for c in ("energy_nj_if_dense", "spike_rate_l1", "spike_rate_l2", "silent_neurons_l2"):
+        for c in ("energy_nj_if_dense", "spike_rate_l1", "spike_rate_l2", "silent_neurons_l1", "silent_neurons_l2"):
             if c in learned:
                 cols[c] = (c, "mean")
         eff = learned.groupby("variant").agg(**cols)
-        out.append("\n\n## 2. Efficiency per window (learned encoders)\n")
+        out.append("\n\n## 2. Efficiency per window\n")
         out.append("Energy is an estimate from operation counts (MAC 4.6 pJ, AC 0.9 pJ; 32-bit float, 45 nm, "
                    "Horowitz 2014), not a measurement; it only pays off on hardware that skips silent neurons. "
                    "Latency is measured on this machine's CPU, one thread, full change profile divided by the "
-                   "number of windows. `energy_nj_if_dense` is the spiking network with layer 2 computed "
-                   "densely, which separates the gain from sparsity from the gain from a smaller model.\n")
+                   "number of windows. Window-stat counts are approximate (logs not counted). `energy_nj_if_dense` is "
+                   "the trained spiking network with layer 2 computed densely, which separates the gain from "
+                   "sparsity from the gain from a smaller model.\n")
         out.append(_fmt(eff, 4))
-        if {"contrastive CNN", "spiking LIF"} <= set(eff.index):
-            r = eff.loc["contrastive CNN", "energy_nj_per_window"] / eff.loc["spiking LIF", "energy_nj_per_window"]
-            lat = eff.loc["spiking LIF", "latency_us_per_window"] / eff.loc["contrastive CNN", "latency_us_per_window"]
-            out.append(f"\n\nEstimated energy: the CNN needs {r:.1f}x the spiking encoder's energy per window. "
-                       f"CPU latency: the spiking encoder takes {lat:.1f}x the CNN's time per window.")
+        cnn = "contrastive CNN (trained)"
+        for other in ("spiking population", "spiking LIF (trained)", "window-stat"):
+            if {cnn, other} <= set(eff.index):
+                r = eff.loc[cnn, "energy_nj_per_window"] / eff.loc[other, "energy_nj_per_window"]
+                out.append(f"\nEstimated energy: the CNN needs {r:.0f}x the energy per window of {other}.")
 
     if len(atk):
         n_hit = atk.groupby("variant")[["change_type", "seed"]].apply(lambda d: len(d.drop_duplicates()))
@@ -206,6 +218,9 @@ def summarise(main: pd.DataFrame, atk: pd.DataFrame, args, k_chance: float) -> s
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", type=int, default=5, help="cases per change type")
+    ap.add_argument("--seed-offset", type=int, default=100,
+                    help="first recording seed; the population detector's settings were chosen on seeds 0-4, "
+                         "so the default evaluates on held-out recordings")
     ap.add_argument("--window", type=int, default=50)
     ap.add_argument("--tol", type=int, default=25)
     ap.add_argument("--epochs", type=int, default=30)
@@ -215,14 +230,14 @@ def main():
     ap.add_argument("--attack-steps", type=int, default=20)
     ap.add_argument("--spsa-samples", type=int, default=16)
     ap.add_argument("--no-attacks", action="store_true")
-    ap.add_argument("--variants", default="window_stat,contrastive,spiking")
+    ap.add_argument("--variants", default="window_stat,population,contrastive,spiking")
     ap.add_argument("--out", type=Path, default=Path("results"))
     a = ap.parse_args()
     variants = [v.strip() for v in a.variants.split(",")]
     bad = [v for v in variants if v not in VARIANTS]
     if bad:
         ap.error(f"unknown variants {bad}")
-    if any(v != "window_stat" for v in variants) and not torch_available():
+    if any(v in TRAINED for v in variants) and not torch_available():
         ap.error('the learned detectors need PyTorch: python -m pip install torch')
 
     t0 = time.time()
@@ -232,7 +247,7 @@ def main():
     atk_df.to_csv(a.out / "spiking_attacks.csv", index=False)
     n_ch = make_synthetic_case().X.shape[1]
     text = (f"# Spiking vs. conventional detectors\n\n{a.cases} cases x {len(CHANGE_TYPES)} change types = "
-            f"{a.cases * len(CHANGE_TYPES)} synthetic recordings, {n_ch} channels, 3 affected, window {a.window}, "
+            f"{a.cases * len(CHANGE_TYPES)} synthetic recordings (seeds {a.seed_offset}-{a.seed_offset + a.cases - 1}), {n_ch} channels, 3 affected, window {a.window}, "
             f"{a.epochs} training epochs, eps {a.eps}, {a.attack_steps} attack steps, "
             f"{a.spsa_samples} SPSA samples per step. Runtime {time.time() - t0:.0f} s.\n\n"
             + summarise(main_df, atk_df, a, 3 / n_ch))

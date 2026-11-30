@@ -1,10 +1,12 @@
 """spikecd - spiking change detection, efficiency and adversarial robustness.
 
-Built on xcd (explainable-change-detection).  The spiking detector needs PyTorch;
-``robustness`` and ``efficiency`` work with any xcd detector.
+Built on xcd (explainable-change-detection).  ``SpikingPopulationDetector`` is
+NumPy only; the trained ``SpikingDetector`` needs PyTorch.  ``robustness`` and
+``efficiency`` work with any xcd detector.
 """
 
 from .efficiency import ENERGY_PJ, cnn_operation_counts, energy_nj, operation_counts
+from .population import POPULATION_NEURONS, SpikingPopulationDetector
 from .robustness import (
     ATTACKS,
     attack_outcome,
@@ -18,6 +20,8 @@ from .robustness import (
 __version__ = "0.1.0"
 
 __all__ = [
+    "SpikingPopulationDetector",
+    "POPULATION_NEURONS",
     "ENERGY_PJ",
     "energy_nj",
     "cnn_operation_counts",

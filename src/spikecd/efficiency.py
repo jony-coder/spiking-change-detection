@@ -14,7 +14,8 @@ spiking encoder is not faster.  Report it as an estimate, not a measurement.
 
 from __future__ import annotations
 
-__all__ = ["ENERGY_PJ", "energy_nj", "n_parameters", "cnn_operation_counts", "operation_counts"]
+__all__ = ["ENERGY_PJ", "energy_nj", "n_parameters", "cnn_operation_counts", "window_stat_operation_counts",
+           "operation_counts"]
 
 ENERGY_PJ = {"mac": 4.6, "ac": 0.9}
 
@@ -41,10 +42,25 @@ def cnn_operation_counts(det) -> dict:
     return {"mac": mac, "ac": ac, "energy_nj": energy_nj(mac, ac), "params": n_parameters(det)}
 
 
+def window_stat_operation_counts(det) -> dict:
+    """Approximate operations for xcd's window statistics (mean, variance, roughness per channel).
+
+    Per channel and window: the mean and the deviations are adds, squaring and
+    summing deviations and first differences are MACs.  Logs are not counted.
+    """
+    D, w = det.n_channels_, det.window
+    mac = float(2 * w * D)
+    ac = float(3 * w * D)
+    return {"mac": mac, "ac": ac, "energy_nj": energy_nj(mac, ac), "params": 0}
+
+
 def operation_counts(det, Z=None) -> dict:
-    """Per-window operation counts for a fitted learned detector; ``{}`` for others."""
-    if hasattr(det, "firing_rates"):  # SpikingDetector
+    """Per-window operation counts for a fitted detector (``{}`` if unknown)."""
+    if hasattr(det, "firing_rates"):  # both spiking detectors: spike counts depend on Z
         return det.operation_counts(Z)
-    if type(det).__name__ == "ContrastiveDetector":
+    name = type(det).__name__
+    if name == "ContrastiveDetector":
         return cnn_operation_counts(det)
+    if name == "WindowStatDetector":
+        return window_stat_operation_counts(det)
     return {}
